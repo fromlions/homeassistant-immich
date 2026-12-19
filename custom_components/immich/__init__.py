@@ -13,6 +13,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, SERVICE_NEXT_IMAGE
 from .hub import ApiError, CannotConnect, ImmichHub
+from .views import PersonThumbnailView
 
 PLATFORMS: list[Platform] = [Platform.IMAGE]
 
@@ -42,6 +43,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=None,
         func="async_next_image",
     )
+    hass.http.register_view(PersonThumbnailView(hass))
     return True
 
 

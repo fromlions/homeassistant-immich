@@ -103,12 +103,10 @@ class ImmichHub:
             raise ApiError()
         return info
 
-    async def download_asset(self, asset_id: str) -> tuple[bytes, str] | None:
-        """The asset's preview picture and its content type; None when Immich refuses it or it is not a picture
-        Home Assistant can show."""
-        status, data, content_type = await self._call(
-            "GET", f"/api/assets/{asset_id}/thumbnail?size={_PICTURE_SIZE}", accept="*/*"
-        )
+    async def _picture(self, path: str) -> tuple[bytes, str] | None:
+        """A picture Immich serves and its content type; None when Immich refuses it or it is not a picture Home
+        Assistant can show."""
+        status, data, content_type = await self._call("GET", path, accept="*/*")
         if status != 200:
             _LOGGER.error("Error from API: status=%d", status)
             return None
@@ -116,6 +114,22 @@ class ImmichHub:
             _LOGGER.error("MIME type is not supported: %s", content_type)
             return None
         return data, content_type
+
+    async def download_asset(self, asset_id: str) -> tuple[bytes, str] | None:
+        """The asset's preview picture and its content type."""
+        return await self._picture(f"/api/assets/{asset_id}/thumbnail?size={_PICTURE_SIZE}")
+
+    async def download_person_thumbnail(self, person_id: str) -> tuple[bytes, str] | None:
+        """The face Immich shows for a person, and its content type."""
+        return await self._picture(f"/api/people/{person_id}/thumbnail")
+
+    async def albums_of_asset(self, asset_id: str) -> list[dict]:
+        """The albums an asset is in."""
+        result = await self._json("GET", f"/api/albums?assetId={asset_id}")
+        if not isinstance(result, list):
+            _LOGGER.error("Error from API: the albums of an asset are not a list")
+            raise ApiError()
+        return result
 
     async def list_all_albums(self) -> list[dict]:
         """List all albums."""

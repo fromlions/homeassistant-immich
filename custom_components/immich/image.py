@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 
 from homeassistant.components.image import ImageEntity
@@ -16,6 +16,7 @@ from . import ImmichConfigEntry
 from .const import CONF_WATCHED_ALBUMS
 from .hub import ImmichHub
 from .options import refresh_interval
+from .views import person_picture_url
 
 # Random pictures asked for, and so tried, in one refresh before it gives up and the entity keeps the previous one.
 _MAX_ATTEMPTS = 3
@@ -150,7 +151,8 @@ class BaseImmichImage(ImageEntity):
             _LOGGER.warning("Could not refresh the Immich picture: %r", error)
 
     async def _set_asset_attributes(self, asset_id: str) -> None:
-        """The picture's file name, date and metadata as attributes; the picture shows without them."""
+        """The picture's file name, date, metadata, people, albums and place as attributes; the picture shows
+        without them."""
         try:
             asset_info = await self.hub.get_asset_info(asset_id) or {}
             if not isinstance(asset_info, dict):
@@ -159,15 +161,64 @@ class BaseImmichImage(ImageEntity):
             _LOGGER.debug("No metadata for %s: %s", asset_id, error)
             asset_info = {}
 
-        self._attr_extra_state_attributes["media_filename"] = (
-            asset_info.get("originalFileName") or ""
-        )
-        self._attr_extra_state_attributes["media_exif"] = (
-            asset_info.get("exifInfo") or ""
-        )
-        self._attr_extra_state_attributes["media_localdatetime"] = (
-            asset_info.get("localDateTime") or ""
-        )
+        attributes = self._attr_extra_state_attributes
+        exif = asset_info.get("exifInfo") if isinstance(asset_info.get("exifInfo"), dict) else {}
+        taken = asset_info.get("localDateTime") or ""
+        attributes["media_filename"] = asset_info.get("originalFileName") or ""
+        attributes["media_exif"] = exif or ""
+        attributes["media_localdatetime"] = taken
+        attributes["media_favorite"] = bool(asset_info.get("isFavorite"))
+        attributes["media_description"] = exif.get("description") or ""
+        attributes["media_people"] = self._people(asset_info.get("people"), taken)
+        attributes["media_albums"] = await self._album_names(asset_id) if asset_info else []
+        # Named latitude and longitude, a map card places the entity on the spot the picture was taken.
+        latitude, longitude = exif.get("latitude"), exif.get("longitude")
+        if isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)):
+            attributes["latitude"], attributes["longitude"] = latitude, longitude
+        else:
+            attributes.pop("latitude", None)
+            attributes.pop("longitude", None)
+
+    def _people(self, people: object, taken: str) -> list[dict]:
+        """The named people in the picture, in Immich's order: name, age on the day it was taken, and a signed
+        path to their face. Unnamed faces are left out, there is nothing to show for them, and so are people hidden in
+        Immich."""
+        if not isinstance(people, list):
+            return []
+        entry_id = self.platform.config_entry.entry_id
+        return [
+            {
+                "name": person["name"],
+                "age": age_on(person.get("birthDate"), taken),
+                "picture": person_picture_url(self.hass, entry_id, person["id"]),
+            }
+            for person in people
+            if isinstance(person, dict) and person.get("name") and isinstance(person.get("id"), str)
+            and not person.get("isHidden")
+        ]
+
+    async def _album_names(self, asset_id: str) -> list[str]:
+        """The names of the albums the picture is in; none when Immich does not say."""
+        try:
+            albums = await self.hub.albums_of_asset(asset_id)
+        except HomeAssistantError as error:
+            _LOGGER.debug("No albums for %s: %s", asset_id, error)
+            return []
+        return [album["albumName"] for album in albums if isinstance(album, dict) and album.get("albumName")]
+
+
+def age_on(birth_date: object, taken: str) -> int | None:
+    """Whole years between a birth date (YYYY-MM-DD) and the day a picture was taken; None when either is unknown
+    or the picture is older than the person."""
+    if not isinstance(birth_date, str) or not taken:
+        return None
+    try:
+        born = date.fromisoformat(birth_date[:10])
+        day = date.fromisoformat(taken[:10])
+    except ValueError:
+        return None
+    years = day.year - born.year - ((day.month, day.day) < (born.month, born.day))
+    return years if years >= 0 else None
 
 
 class ImmichImageFavorite(BaseImmichImage):

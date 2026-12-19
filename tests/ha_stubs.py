@@ -1,7 +1,8 @@
 """The few Home Assistant names the component imports, as small stand-ins, so the tests need no Home Assistant.
 
 Only what the tests exercise is modelled; the real signatures were checked against Home Assistant core
-(config_entries.py, components/image, helpers/aiohttp_client.py, exceptions.py). Import this before the component.
+(config_entries.py, components/image, components/http/auth.py, helpers/http.py, helpers/aiohttp_client.py,
+exceptions.py). Import this before the component.
 """
 import sys
 import types
@@ -54,6 +55,8 @@ TASKS = []  # (target, name, eager_start) of every config entry background task
 
 
 class StubConfigEntry:
+    entry_id = "entry"
+
     def async_create_background_task(self, hass, target, name, eager_start=True):
         TASKS.append((target, name, eager_start))
 
@@ -159,6 +162,24 @@ def async_track_time_interval(hass, action, interval, *, name=None, cancel_on_sh
     return lambda: timer.update(cancelled=True)
 
 
+SIGNED = []  # (path, expiration, use_content_user) of every async_sign_path call
+
+
+def async_sign_path(hass, path, expiration, *, refresh_token_id=None, use_content_user=False):
+    """homeassistant.components.http.auth.async_sign_path (2026.12): the path with a signature appended."""
+    SIGNED.append((path, expiration, use_content_user))
+    return f"{path}?authSig=signed"
+
+
+class HomeAssistantView:
+    """homeassistant.helpers.http.HomeAssistantView: the class attributes a view sets."""
+
+    url = None
+    extra_urls = []
+    name = None
+    requires_auth = True
+
+
 def install():
     module("homeassistant")
     module("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
@@ -179,6 +200,9 @@ def install():
     module("homeassistant.helpers.event", async_track_time_interval=async_track_time_interval)
     module("homeassistant.components")
     module("homeassistant.components.image", ImageEntity=ImageEntity)
+    module("homeassistant.components.http")
+    module("homeassistant.components.http.auth", async_sign_path=async_sign_path)
+    module("homeassistant.helpers.http", HomeAssistantView=HomeAssistantView)
     module("homeassistant.util")
     module("homeassistant.util.dt", utcnow=lambda: datetime.now(timezone.utc))
 
