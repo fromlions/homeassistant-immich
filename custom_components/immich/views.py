@@ -17,8 +17,9 @@ from homeassistant.helpers.http import HomeAssistantView
 
 from .const import DOMAIN
 
-# A signed path keeps working this long, so a pop-up opened later on the same picture still shows the faces.
-_SIGNATURE_LIFETIME = timedelta(hours=24)
+# A signed path keeps working this long. It is signed when a picture loads, and a picture can stay up for the
+# longest refresh interval (a day) or longer when refreshes fail, so it outlives both by a wide margin.
+_SIGNATURE_LIFETIME = timedelta(days=7)
 # Immich's ids are UUIDs; anything else never reaches Immich.
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _PATH = "/api/immich/{entry_id}/person/{person_id}/thumbnail"

@@ -181,7 +181,8 @@ class BaseImmichImage(ImageEntity):
 
     def _people(self, people: object, taken: str) -> list[dict]:
         """The named people in the picture, in Immich's order: name, age on the day it was taken, and a signed
-        path to their face. Unnamed faces are left out: there is nothing to show for them."""
+        path to their face. Unnamed faces are left out, there is nothing to show for them, and so are people hidden in
+        Immich."""
         if not isinstance(people, list):
             return []
         entry_id = self.platform.config_entry.entry_id
@@ -193,6 +194,7 @@ class BaseImmichImage(ImageEntity):
             }
             for person in people
             if isinstance(person, dict) and person.get("name") and isinstance(person.get("id"), str)
+            and not person.get("isHidden")
         ]
 
     async def _album_names(self, asset_id: str) -> list[str]:

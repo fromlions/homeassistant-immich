@@ -551,9 +551,6 @@ class ImageEntityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([({"albumIds": ["album-1"]}, image._MAX_ATTEMPTS)], hub.random_calls)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 PERSON = "22222222-2222-4222-8222-222222222222"
 
@@ -567,6 +564,7 @@ class PeopleAndPlaceTest(unittest.IsolatedAsyncioTestCase):
                 {"id": PERSON, "name": "Ramon", "birthDate": "1994-11-23"},
                 {"id": ASSET, "name": "", "birthDate": None},  # an unnamed face
                 {"id": ASSET, "name": "Gijs", "birthDate": None},
+                {"id": ASSET, "name": "Hidden", "birthDate": None, "isHidden": True},
             ],
         }
         entity = image.ImmichImageFavorite(object(), FakeHub(info=info), timedelta(minutes=5))
@@ -633,3 +631,6 @@ class PersonThumbnailViewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(404, (await self.view(self.entry(hub)).get(None, "entry", PERSON)).status)
         hub.download_person_thumbnail = mock.AsyncMock(side_effect=CannotConnect("down"))
         self.assertEqual(502, (await self.view(self.entry(hub)).get(None, "entry", PERSON)).status)
+
+if __name__ == "__main__":
+    unittest.main()

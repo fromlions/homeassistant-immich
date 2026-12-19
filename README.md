@@ -77,7 +77,7 @@ Next to the picture, every entity carries what Immich knows about it, as attribu
 | Attribute | What it holds |
 |---|---|
 | `media_filename`, `media_localdatetime`, `media_exif` | File name, the local time it was taken, and Immich's EXIF data (camera, place names) |
-| `media_people` | The named people in it, in Immich's order: `name`, `age` on that day (when Immich has a birth date) and `picture`, a signed link to their face that works for 24 hours |
+| `media_people` | The named people in it, in Immich's order: `name`, `age` on that day (when Immich has a birth date) and `picture`, a signed link to their face that works for 7 days. People hidden in Immich are left out |
 | `media_albums` | The names of the albums it is in |
 | `media_favorite`, `media_description` | Whether it is a favorite, and its description |
 | `latitude`, `longitude` | Where it was taken, when known: a map card can show the entity on that spot |
