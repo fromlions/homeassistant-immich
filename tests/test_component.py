@@ -25,6 +25,7 @@ from custom_components.immich import (  # noqa: E402
     hub as hub_module,
     image,
     options,
+    views,
 )
 from custom_components.immich.hub import ApiError, CannotConnect, ImmichHub, normalize_host  # noqa: E402
 
@@ -52,6 +53,7 @@ class FakeImmich:
         app.router.add_post(p + "/api/search/random", self.search)
         app.router.add_get(p + "/api/assets/{id}/thumbnail", self.download)
         app.router.add_get(p + "/api/albums", self.albums)
+        app.router.add_get(p + "/api/people/{id}/thumbnail", self.face)
         return app
 
     async def validate(self, request):
@@ -72,7 +74,14 @@ class FakeImmich:
         return web.Response(status=status, body=data, content_type=content_type)
 
     async def albums(self, request):
+        if request.query.get("assetId"):
+            self.requests.append(("albums of", request.query["assetId"]))
+            return web.json_response([{"id": "x", "albumName": "Carnaval"}])
         return web.Response(text="<html>proxy error</html>", content_type="text/html")
+
+    async def face(self, request):
+        self.requests.append(("face", request.match_info["id"]))
+        return web.Response(body=b"face", content_type="image/jpeg")
 
 
 class HubTest(unittest.IsolatedAsyncioTestCase):
@@ -163,6 +172,12 @@ class HubTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.hub.download_asset(ASSET))
         self.fake.original = (200, b"heic", "image/heic")
         self.assertIsNone(await self.hub.download_asset(ASSET))
+
+    async def test_faces_and_the_albums_of_an_asset_come_from_immich(self):
+        self.assertEqual((b"face", "image/jpeg"), await self.hub.download_person_thumbnail(ASSET))
+        self.assertEqual(("face", ASSET), self.fake.requests[-1])
+        self.assertEqual([{"id": "x", "albumName": "Carnaval"}], await self.hub.albums_of_asset(ASSET))
+        self.assertEqual(("albums of", ASSET), self.fake.requests[-1])
 
     async def test_a_non_json_answer_is_an_api_error(self):
         with self.assertRaises(ApiError):
@@ -381,6 +396,13 @@ class FakeHub:
             raise ApiError()
         return self.info
 
+    albums = ({"id": "x", "albumName": "Carnaval"}, {"id": "y"})
+
+    async def albums_of_asset(self, asset_id):
+        if self.albums is None:
+            raise ApiError()
+        return list(self.albums)
+
 
 class ImageEntityTest(unittest.IsolatedAsyncioTestCase):
     def entity(self, hub):
@@ -531,3 +553,83 @@ class ImageEntityTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PERSON = "22222222-2222-4222-8222-222222222222"
+
+
+class PeopleAndPlaceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_named_people_albums_and_place_become_attributes(self):
+        info = {
+            "originalFileName": "carnaval.jpg", "localDateTime": "2026-02-14T22:25:37.451Z", "isFavorite": True,
+            "exifInfo": {"description": "Optocht", "latitude": 51.19, "longitude": 5.98},
+            "people": [
+                {"id": PERSON, "name": "Ramon", "birthDate": "1994-11-23"},
+                {"id": ASSET, "name": "", "birthDate": None},  # an unnamed face
+                {"id": ASSET, "name": "Gijs", "birthDate": None},
+            ],
+        }
+        entity = image.ImmichImageFavorite(object(), FakeHub(info=info), timedelta(minutes=5))
+        await entity.async_image()
+        attributes = entity._attr_extra_state_attributes
+        self.assertEqual(
+            [{"name": "Ramon", "age": 31, "picture": f"/api/immich/entry/person/{PERSON}/thumbnail?authSig=signed"},
+             {"name": "Gijs", "age": None, "picture": f"/api/immich/entry/person/{ASSET}/thumbnail?authSig=signed"}],
+            attributes["media_people"])
+        self.assertEqual(["Carnaval"], attributes["media_albums"])
+        self.assertEqual((True, "Optocht", 51.19, 5.98), (attributes["media_favorite"], attributes["media_description"],
+                                                         attributes["latitude"], attributes["longitude"]))
+        # A signed path, not the API key: the content user signs it, and it expires.
+        self.assertEqual(True, ha_stubs.SIGNED[-1][2])
+
+    async def test_a_picture_without_place_or_albums_drops_the_old_ones(self):
+        hub = FakeHub(info={"exifInfo": {"latitude": 1.0, "longitude": 2.0}})
+        entity = image.ImmichImageFavorite(object(), hub, timedelta(minutes=5))
+        await entity.async_image()
+        hub.info, hub.albums = {"exifInfo": {}}, None
+        await entity.async_next_image()
+        attributes = entity._attr_extra_state_attributes
+        self.assertNotIn("latitude", attributes)
+        self.assertEqual(([], []), (attributes["media_people"], attributes["media_albums"]))
+
+    def test_age_on_the_day_the_picture_was_taken(self):
+        for born, taken, age in [
+            ("1994-11-23", "2026-02-14T22:25:37.451Z", 31),
+            ("1994-02-14", "2026-02-14T00:00:00Z", 32),   # the birthday itself counts
+            ("1994-02-15", "2026-02-14T00:00:00Z", 31),
+            ("2030-01-01", "2026-02-14T00:00:00Z", None),  # picture older than the person
+            (None, "2026-02-14T00:00:00Z", None),
+            ("1994-11-23", "", None),
+            ("not a date", "2026-02-14", None),
+        ]:
+            self.assertEqual(age, image.age_on(born, taken), (born, taken))
+
+
+class PersonThumbnailViewTest(unittest.IsolatedAsyncioTestCase):
+    def view(self, entry):
+        hass = mock.Mock()
+        hass.config_entries.async_get_entry = lambda entry_id: entry if entry_id == "entry" else None
+        return views.PersonThumbnailView(hass)
+
+    def entry(self, hub):
+        entry = mock.Mock(domain="immich")
+        entry.runtime_data = ImmichData(hub, [])
+        return entry
+
+    async def test_a_face_is_served_only_for_a_known_entry_and_a_real_person_id(self):
+        hub = mock.Mock()
+        hub.download_person_thumbnail = mock.AsyncMock(return_value=(b"face", "image/jpeg"))
+        view = self.view(self.entry(hub))
+        self.assertTrue(view.requires_auth)  # a signed path or a logged-in user only
+        response = await view.get(None, "entry", PERSON)
+        self.assertEqual((200, b"face", "image/jpeg"), (response.status, response.body, response.content_type))
+        self.assertEqual(404, (await view.get(None, "other", PERSON)).status)
+        self.assertEqual(404, (await view.get(None, "entry", "../../api/users/me")).status)
+        hub.download_person_thumbnail.assert_awaited_once_with(PERSON)  # nothing else reached Immich
+
+    async def test_immich_refusing_or_unreachable_is_404_or_502(self):
+        hub = mock.Mock()
+        hub.download_person_thumbnail = mock.AsyncMock(return_value=None)
+        self.assertEqual(404, (await self.view(self.entry(hub)).get(None, "entry", PERSON)).status)
+        hub.download_person_thumbnail = mock.AsyncMock(side_effect=CannotConnect("down"))
+        self.assertEqual(502, (await self.view(self.entry(hub)).get(None, "entry", PERSON)).status)
