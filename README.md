@@ -70,6 +70,11 @@ These entities can be displayed using standard lovelace cards − for example, t
 
 <img src="assets/entity-card.png" width="600" alt="Example usage: a picture card showing a picture from Immich">
 
+### Pictures every screen can show
+
+Each picture is served as a plain JPEG of at most 1920 pixels on its longest side. Some smart displays show nothing for
+a larger one, such as a tall phone photo on a Nest Hub. The pictures in Immich are not changed.
+
 ### Going to the next or previous picture
 
 The actions `immich.next_image` and `immich.previous_image` change the picture of an entity right away, for example from

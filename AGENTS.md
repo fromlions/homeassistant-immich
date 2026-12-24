@@ -29,13 +29,13 @@ through HACS as a custom repository.
 
 ## Code
 
-- The component runs inside Home Assistant (Python 3.13, the HA core's libraries: `aiohttp`, `voluptuous`,
+- The component runs inside Home Assistant (Python 3.13, the HA core's libraries: `aiohttp`, `voluptuous`, `Pillow`,
   `homeassistant.*`). Add no dependency without listing it in `manifest.json` `requirements`.
 - Target the Immich API version the owner runs; check a change against Immich's own API docs/OpenAPI before
   relying on a field or type. Immich validates request types: send JSON with real booleans and numbers.
 - Home Assistant moves fast: a deprecation warning in its log is a bug to fix now, not later.
 - Tooling: `ruff check .`, `python -m compileall -q custom_components` and `python -m unittest discover -s tests -t .`
-  must pass (CI runs all three; the tests need `aiohttp` and `voluptuous` only: `tests/ha_stubs.py` stands in for Home Assistant, so
+  must pass (CI runs all three; the tests need `aiohttp`, `voluptuous` and `pillow` only: `tests/ha_stubs.py` stands in for Home Assistant, so
   keep it in step with the Home Assistant names the component imports). Run `pre-commit install` once.
 
 ## Deploying

@@ -1,5 +1,6 @@
 """The Immich hub against a local aiohttp server, and the setup and image entity logic."""
 import asyncio
+import io
 import json
 import sys
 import unittest
@@ -10,6 +11,7 @@ from unittest import mock
 import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -32,6 +34,12 @@ from custom_components.immich.hub import ApiError, CannotConnect, ImmichHub, nor
 CONFIG_ENTRY = ha_stubs.ConfigEntry
 KEY = "secret"
 ASSET = "11111111-1111-4111-8111-111111111111"
+
+
+def encoded(kind, mode, size):
+    data = io.BytesIO()
+    Image.new(mode, size, 128 if mode == "L" else (200, 90, 40, 255)[: len(mode)]).save(data, kind)
+    return data.getvalue()
 
 
 class FakeImmich:
@@ -164,10 +172,23 @@ class HubTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.hub.authenticate())
 
     async def test_download_returns_the_preview_and_none_for_refusals_and_unsupported_types(self):
-        self.assertEqual((b"jpeg-bytes", "image/jpeg"), await self.hub.download_asset(ASSET))
+        # A Nest Hub showed nothing for Immich's 1440 x 3200 preview of a tall phone photo.
+        for kind, mode, size, shown in (
+            ("JPEG", "RGB", (1440, 3200), (864, 1920)),
+            ("JPEG", "L", (3360, 1440), (1920, 823)),
+            ("WEBP", "RGB", (1920, 1440), (1920, 1440)),  # Immich can be set to WebP previews
+            ("PNG", "RGBA", (300, 200), (300, 200)),
+        ):
+            with self.subTest(kind=kind, size=size):
+                self.fake.original = (200, encoded(kind, mode, size), f"image/{kind.lower()}")
+                data, content_type = await self.hub.download_asset(ASSET)
+                self.assertEqual("image/jpeg", content_type)
+                self.assertIn(b"\xff\xc0", data)  # the marker of a baseline JPEG
+                with Image.open(io.BytesIO(data)) as picture:
+                    self.assertEqual(("JPEG", "RGB", shown), (picture.format, picture.mode, picture.size))
         self.assertEqual(("thumbnail", "preview"), self.fake.requests[-1])  # not the original, which can be huge
-        self.fake.original = (200, b"webp-bytes", "image/webp")  # Immich can be set to WebP previews
-        self.assertEqual((b"webp-bytes", "image/webp"), await self.hub.download_asset(ASSET))
+        self.fake.original = (200, encoded("JPEG", "RGB", (400, 300))[:200], "image/jpeg")  # cut off
+        self.assertIsNone(await self.hub.download_asset(ASSET))
         self.fake.original = (404, b"", "application/json")
         self.assertIsNone(await self.hub.download_asset(ASSET))
         self.fake.original = (200, b"heic", "image/heic")
