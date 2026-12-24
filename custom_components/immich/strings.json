@@ -43,9 +43,13 @@
     }
   },
   "services": {
+    "previous_image": {
+      "name": "Previous image",
+      "description": "Goes back to the picture shown before this one."
+    },
     "next_image": {
       "name": "Next image",
-      "description": "Loads the next random picture now, without waiting for the refresh interval."
+      "description": "Loads the next picture now, without waiting for the refresh interval: a new random one, or after going back the one that followed."
     }
   }
 }

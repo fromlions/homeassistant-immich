@@ -70,6 +70,12 @@ These entities can be displayed using standard lovelace cards − for example, t
 
 <img src="assets/entity-card.png" width="600" alt="Example usage: a picture card showing a picture from Immich">
 
+### Going to the next or previous picture
+
+The actions `immich.next_image` and `immich.previous_image` change the picture of an entity right away, for example from
+a tap on a dashboard. An entity remembers its last 20 pictures until Home Assistant restarts. After going back, the
+next picture is the one that followed; past the newest one it is a new random picture.
+
 ### What each picture tells
 
 Next to the picture, every entity carries what Immich knows about it, as attributes:

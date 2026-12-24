@@ -340,13 +340,17 @@ class SetupTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_service_is_registered_by_async_setup_not_by_the_entry(self):
         ha_stubs.SERVICES.clear()
         self.assertTrue(await async_setup(self.hass(), {}))
-        self.assertEqual([("immich", "next_image", "image", None, "async_next_image")], ha_stubs.SERVICES)
+        services = [
+            ("immich", "next_image", "image", None, "async_next_image"),
+            ("immich", "previous_image", "image", None, "async_previous_image"),
+        ]
+        self.assertEqual(services, ha_stubs.SERVICES)
         self.assertEqual(("schema", "immich"), CONFIG_SCHEMA)
         # Setting an entry up, or failing to, registers nothing more or less.
         with mock.patch("custom_components.immich.ImmichHub.authenticate", side_effect=CannotConnect("down")):
             with self.assertRaises(ha_stubs.ConfigEntryNotReady):
                 await async_setup_entry(self.hass(), self.entry())
-        self.assertEqual(1, len(ha_stubs.SERVICES))
+        self.assertEqual(services, ha_stubs.SERVICES)
 
     async def test_the_platform_hands_the_chosen_interval_to_every_entity(self):
         albums = [{"id": "x", "albumName": "Holidays"}]
@@ -480,6 +484,38 @@ class ImageEntityTest(unittest.IsolatedAsyncioTestCase):
         hub.error = CannotConnect("down")
         await entity.async_next_image()  # no exception
         self.assertEqual(b"two", entity._current_image_bytes)
+
+    async def test_previous_image_goes_back_and_next_image_forward_again_before_a_new_one(self):
+        hub = FakeHub(info={})
+        gone = set()
+
+        async def download(asset_id):
+            if hub.error:
+                raise hub.error
+            return None if asset_id in gone else (asset_id.encode(), "image/jpeg")
+
+        hub.download_asset = download
+        entity = self.entity(hub)
+        await entity.async_previous_image()  # nothing shown yet
+        self.assertIsNone(entity._current_image_bytes)
+
+        async def step(action, expected):
+            await action()
+            self.assertEqual(expected, entity._current_image_bytes)
+
+        for name in ("a", "b", "c", "d"):
+            hub.ids = [name]
+            await step(entity.async_next_image, name.encode())
+        hub.ids = ["e"]
+        await step(entity.async_previous_image, b"c")
+        hub.error = CannotConnect("down")
+        await step(entity.async_previous_image, b"c")
+        hub.error = None
+        gone.add("b")
+        await step(entity.async_previous_image, b"a")
+        await step(entity.async_previous_image, b"a")  # the oldest one stays
+        for expected in (b"c", b"d", b"e"):
+            await step(entity.async_next_image, expected)
 
     async def test_the_first_picture_loads_in_the_background_when_the_entity_is_added(self):
         hub = FakeHub(info={})

@@ -20,8 +20,13 @@ from .views import person_picture_url
 
 # Random pictures asked for, and so tried, in one refresh before it gives up and the entity keeps the previous one.
 _MAX_ATTEMPTS = 3
+# Pictures the entity remembers to go back to; only their ids are kept, the picture is downloaded again.
+_HISTORY_SIZE = 20
 
 _LOGGER = logging.getLogger(__name__)
+
+# Immich unreachable, refusing or answering something unexpected.
+_REFRESH_ERRORS = (HomeAssistantError, KeyError, TypeError, ValueError, AttributeError)
 
 
 async def async_setup_entry(
@@ -69,6 +74,9 @@ class BaseImmichImage(ImageEntity):
         self._interval = interval
         # One refresh at a time: the timer, the service and image requests all end in the same cached bytes.
         self._refresh_lock = asyncio.Lock()
+        # Asset ids in the order they were shown, and which of them is on screen.
+        self._history: list[str] = []
+        self._position = -1
         self.hass = hass
 
         self._attr_extra_state_attributes = {}
@@ -87,6 +95,20 @@ class BaseImmichImage(ImageEntity):
         """The next_image service: load the next picture now instead of waiting for the timer. When a refresh
         is already running, wait for it and return: it is the next picture too."""
         await self._refresh(wait=True)
+
+    async def async_previous_image(self) -> None:
+        """The previous_image service: go back one picture. A running refresh finishes first."""
+        async with self._refresh_lock:
+            try:
+                while self._position > 0:
+                    self._position -= 1
+                    if await self._show(self._history[self._position]):
+                        return
+                    # Gone from Immich: forget it and try the one before.
+                    del self._history[self._position]
+            except _REFRESH_ERRORS as error:
+                self._position += 1
+                _LOGGER.warning("Could not go back to the previous Immich picture: %r", error)
 
     async def _async_refresh(self, _now: datetime) -> None:
         """The timer's action: a tick that finds a refresh still running is skipped, not queued."""
@@ -121,34 +143,44 @@ class BaseImmichImage(ImageEntity):
         return ids[:_MAX_ATTEMPTS]
 
     async def _load_and_cache_next_image(self) -> None:
-        """Download and cache the next image; on any failure the previous image stays."""
+        """Show the next image: the one that followed if the user went back, else a new random one. On any
+        failure the current image stays."""
         try:
+            while self._position + 1 < len(self._history):
+                if await self._show(self._history[self._position + 1]):
+                    self._position += 1
+                    return
+                del self._history[self._position + 1]
+
             asset_ids = await self._random_asset_ids()
             if not asset_ids:
                 _LOGGER.debug("No assets are available")
                 return
 
             for asset_id in asset_ids:
-                downloaded = await self.hub.download_asset(asset_id)
-
-                if not downloaded:
-                    # Not a picture Home Assistant can show: try another one.
-                    continue
-
-                asset_bytes, content_type = downloaded
-                await self._set_asset_attributes(asset_id)
-
-                self._current_image_bytes = asset_bytes
-                self._attr_content_type = content_type
-                self._attr_image_last_updated = dt_util.utcnow()
-                self.async_write_ha_state()
-                return
+                if await self._show(asset_id):
+                    self._history = [*self._history, asset_id][-_HISTORY_SIZE:]
+                    self._position = len(self._history) - 1
+                    return
 
             _LOGGER.warning("No usable picture among %d random ones; keeping the current one", len(asset_ids))
-        except (HomeAssistantError, KeyError, TypeError, ValueError, AttributeError) as error:
-            # Immich unreachable, refusing or answering something unexpected: keep showing the last picture
-            # instead of failing the update, the service or the image request.
+        except _REFRESH_ERRORS as error:
+            # Keep showing the last picture instead of failing the update, the service or the image request.
             _LOGGER.warning("Could not refresh the Immich picture: %r", error)
+
+    async def _show(self, asset_id: str) -> bool:
+        """Download a picture and put it on screen; False when it is not one Home Assistant can show."""
+        downloaded = await self.hub.download_asset(asset_id)
+        if not downloaded:
+            return False
+        asset_bytes, content_type = downloaded
+        await self._set_asset_attributes(asset_id)
+
+        self._current_image_bytes = asset_bytes
+        self._attr_content_type = content_type
+        self._attr_image_last_updated = dt_util.utcnow()
+        self.async_write_ha_state()
+        return True
 
     async def _set_asset_attributes(self, asset_id: str) -> None:
         """The picture's file name, date, metadata, people, albums and place as attributes; the picture shows

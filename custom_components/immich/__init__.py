@@ -11,7 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_platform_entity_service
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SERVICE_NEXT_IMAGE
+from .const import DOMAIN, SERVICE_NEXT_IMAGE, SERVICE_PREVIOUS_IMAGE
 from .hub import ApiError, CannotConnect, ImmichHub
 from .views import PersonThumbnailView
 
@@ -33,16 +33,17 @@ type ImmichConfigEntry = ConfigEntry[ImmichData]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the service. It lives here and not in the platform, so it exists even when the entry fails to
-    set up at boot, and an automation that calls it finds the action instead of "action not found"."""
-    async_register_platform_entity_service(
-        hass,
-        DOMAIN,
-        SERVICE_NEXT_IMAGE,
-        entity_domain=Platform.IMAGE,
-        schema=None,
-        func="async_next_image",
-    )
+    """Register the services. They live here and not in the platform, so they exist even when the entry fails to
+    set up at boot, and an automation that calls one finds the action instead of "action not found"."""
+    for service in (SERVICE_NEXT_IMAGE, SERVICE_PREVIOUS_IMAGE):
+        async_register_platform_entity_service(
+            hass,
+            DOMAIN,
+            service,
+            entity_domain=Platform.IMAGE,
+            schema=None,
+            func=f"async_{service}",
+        )
     hass.http.register_view(PersonThumbnailView(hass))
     return True
 
