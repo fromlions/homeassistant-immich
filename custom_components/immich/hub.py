@@ -11,6 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .picture import CONTENT_TYPE, compatible_jpeg
+
 _HEADER_API_KEY = "x-api-key"
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,8 +118,15 @@ class ImmichHub:
         return data, content_type
 
     async def download_asset(self, asset_id: str) -> tuple[bytes, str] | None:
-        """The asset's preview picture and its content type."""
-        return await self._picture(f"/api/assets/{asset_id}/thumbnail?size={_PICTURE_SIZE}")
+        """The asset's preview as a JPEG every screen can show, and its content type; None when there is none."""
+        preview = await self._picture(f"/api/assets/{asset_id}/thumbnail?size={_PICTURE_SIZE}")
+        if preview is None:
+            return None
+        try:
+            return await asyncio.to_thread(compatible_jpeg, preview[0]), CONTENT_TYPE
+        except ValueError as error:
+            _LOGGER.error("Asset %s: %s", asset_id, error)
+            return None
 
     async def download_person_thumbnail(self, person_id: str) -> tuple[bytes, str] | None:
         """The face Immich shows for a person, and its content type."""
